@@ -101,7 +101,8 @@ def lambda_handler(event, context):
 
         sun_elev, phase, lights_on, error = calculate_phase_for_row(
             row.get(lat_col), row.get(lon_col),
-            date_val, time_val, tf
+            date_val, time_val, tf,
+            combined=columns.get('combined') if mode != 'separate' else None
         )
         results.append({
             'evSunElevAngle': sun_elev,

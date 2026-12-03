@@ -256,10 +256,12 @@
               <div class="form-group">
                 <label for="col-date">Date</label>
                 <select id="col-date"></select>
+                <p id="col-date-note" class="tools-hidden" style="color: var(--text-subtle); font-size: 0.75rem; margin-top: 0.35rem;">Date/time already included in the Time field</p>
               </div>
               <div class="form-group">
                 <label for="col-time">Time</label>
                 <select id="col-time"></select>
+                <p id="col-time-note" class="tools-hidden" style="color: var(--text-subtle); font-size: 0.75rem; margin-top: 0.35rem;">Date/time already included in the Date field</p>
               </div>
             </div>
 
@@ -589,6 +591,22 @@
   // ─── Phase Calculator ───
   var currentJobId = null;
   var pollInterval = null;
+  var combinedCols = [];  // columns holding both a real date and a real time
+
+  // A combined date-and-time column chosen for Date or Time supplies both:
+  // grey out the other box
+  function updateCombinedLock() {
+    var dateSel = document.getElementById('col-date'), timeSel = document.getElementById('col-time');
+    var timeHasBoth = combinedCols.indexOf(timeSel.value) !== -1;
+    var dateHasBoth = !timeHasBoth && combinedCols.indexOf(dateSel.value) !== -1;
+    dateSel.disabled = timeHasBoth; timeSel.disabled = dateHasBoth;
+    if (timeHasBoth) dateSel.value = '';
+    if (dateHasBoth) timeSel.value = '';
+    document.getElementById('col-date-note').classList.toggle('tools-hidden', !timeHasBoth);
+    document.getElementById('col-time-note').classList.toggle('tools-hidden', !dateHasBoth);
+  }
+  document.getElementById('col-date').addEventListener('change', updateCombinedLock);
+  document.getElementById('col-time').addEventListener('change', updateCombinedLock);
 
   var steps = {
     upload: document.getElementById('phase-step-upload'),
@@ -644,7 +662,7 @@
         return fetch(API + '/phase/detect-columns', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jobId: currentJobId }) });
       })
       .then(function(resp) { if (!resp.ok) throw new Error('Failed to detect columns'); return resp.json(); })
-      .then(function(data) { populateColumnDropdowns(data.columns, data.detected); showStep('columns'); })
+      .then(function(data) { combinedCols = data.combinedColumns || []; populateColumnDropdowns(data.columns, data.detected); showStep('columns'); })
       .catch(function(err) { showStatus(uploadStatus, 'error', err.message); });
   }
 
@@ -672,6 +690,7 @@
       });
     });
     setDatetimeMode(detected.mode || 'combined');
+    updateCombinedLock();
   }
 
   document.getElementById('start-processing').addEventListener('click', function() {
@@ -680,9 +699,15 @@
     if (mode === 'separate') {
       columns.year = document.getElementById('col-year').value; columns.month = document.getElementById('col-month').value;
       columns.day_of_month = document.getElementById('col-day').value; columns.hour = document.getElementById('col-hour').value; columns.minute = document.getElementById('col-minute').value;
-    } else { columns.date = document.getElementById('col-date').value; columns.time = document.getElementById('col-time').value; }
+    } else {
+      columns.date = document.getElementById('col-date').value; columns.time = document.getElementById('col-time').value;
+      // combined: one column holds the full date and time; it goes to the backend as both
+      columns.combined = document.getElementById('col-date').disabled || document.getElementById('col-time').disabled;
+      if (document.getElementById('col-date').disabled) columns.date = columns.time;
+      if (document.getElementById('col-time').disabled) columns.time = columns.date;
+    }
     var fields = Object.keys(columns);
-    for (var i = 0; i < fields.length; i++) { if (fields[i] !== 'mode' && !columns[fields[i]]) { alert('Please select a column for ' + fields[i].replace('_', ' ') + '.'); return; } }
+    for (var i = 0; i < fields.length; i++) { if (fields[i] !== 'mode' && fields[i] !== 'combined' && !columns[fields[i]]) { alert('Please select a column for ' + fields[i].replace('_', ' ') + '.'); return; } }
     showStep('processing');
     fetch(API + '/phase/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jobId: currentJobId, columns: columns }) })
       .then(function(resp) { if (!resp.ok) return resp.json().then(function(err) { throw new Error(err.error || 'Failed to start processing'); }); startPolling(); })
@@ -709,7 +734,8 @@
 
   function resetPhase() {
     if (pollInterval) clearInterval(pollInterval);
-    currentJobId = null; fileInput.value = '';
+    currentJobId = null; fileInput.value = ''; combinedCols = [];
+    updateCombinedLock();
     document.getElementById('upload-progress').classList.add('tools-hidden');
     document.getElementById('upload-fill').style.width = '0%';
     document.getElementById('upload-status').classList.add('tools-hidden');
