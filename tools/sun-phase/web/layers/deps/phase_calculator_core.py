@@ -44,6 +44,7 @@ _DATE_FORMATS = [
     "%Y %b %d",
     "%m/%d/%Y",
     "%Y-%m-%d",
+    "%Y/%m/%d",
     "%d/%m/%Y",
     "%m/%d/%Y %H:%M:%S",
 ]
@@ -85,12 +86,24 @@ def parse_datetime_value(val):
 _TIME_COLON = re.compile(r'(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(?:\s*([AaPp])\.?\s*[Mm]\.?)?')
 _TIME_HOUR_AMPM = re.compile(r'(\d{1,2})\s*([AaPp])\.?\s*[Mm]\.?')
 _TIME_HHMM = re.compile(r'\d{1,4}')
+_TIME_RANGE = re.compile(r'(.+?)\s*-\s*(.+)')
 
 
 def _parse_time_str(s):
     """Parse a local clock time: 1430, 14:30, 14:30:15, 2:30 PM, 2:30pm, 2 PM.
     Returns (hour, minute) or None."""
     s = s.strip()
+    m = _TIME_RANGE.fullmatch(s)
+    if m:
+        # A range such as 20:00:00-20:59:59 (Quebec SAAQ HEURE_ACCDN): use its midpoint
+        start, end = _parse_time_str(m.group(1)), _parse_time_str(m.group(2))
+        if start is None or end is None:
+            return None
+        a, b = start[0] * 60 + start[1], end[0] * 60 + end[1]
+        if b < a:
+            return None
+        mid = (a + b + 1) // 2
+        return mid // 60, mid % 60
     if _TIME_HHMM.fullmatch(s):
         t = int(s)
         return t // 100, t % 100
@@ -215,6 +228,9 @@ def calculate_phase_for_row(lat, lon, date_val, time_val, tf: TimezoneFinder,
                 msg = f"Could not parse date: {date_val}"
                 return None, f"Error: {msg}", False, msg
             clock = _parse_clock(time_val, local_tz)
+            if clock is None and not re.search(r'\d', str(time_val)):
+                msg = f"Time not given: {time_val}"
+                return None, f"Error: {msg}", False, msg
             if clock is None:
                 msg = f"Could not parse time: {time_val} ({_TIME_HELP})"
                 return None, f"Error: {msg}", False, msg
@@ -260,7 +276,7 @@ def auto_detect_columns(columns):
         'lat': ['lat', 'latitude', 'y'],
         'lon': ['lon', 'lng', 'longitude', 'long', 'x'],
         'date': ['date', 'dt', 'day'],
-        'time': ['time', 'tm', 'hour']
+        'time': ['time', 'tm', 'hour', 'heure']
     }
 
     words = {col: [w for w in re.split(r'[^a-z0-9]+', col.lower()) if w] for col in columns}
