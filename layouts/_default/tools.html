@@ -1644,7 +1644,9 @@
   var resetBtn = document.getElementById('sl-reset');
   var map = null, mapReady = false, initStarted = false;
   var yearData = {};          // year -> GeoJSON FeatureCollection
-  var currentYear = null;
+  var yearFetch = {};         // year -> in-flight or finished load
+  var allYears = [], newestYear = null;
+  var currentYear = null;     // a year, or 'all'
   var filterIds = null;       // Set of crash_id when the assistant filtered the map
   var history = [];           // [{role, content}] sent to the Lambda
   var busy = false;
@@ -1714,12 +1716,30 @@
       })
       .catch(function(err) { if (popup && popup.isOpen()) popup.setHTML('<div class="sl-pop">Details unavailable (' + esc(err.message) + ').</div>'); });
   }
-  function loadYear(year) {
-    currentYear = year;
+  // years the current view needs: the selected year, or under "All years" the years the
+  // assistant's matches fall in (every year only when nothing is filtered)
+  function neededYears() {
+    if (currentYear !== 'all') return [currentYear];
+    if (!filterIds) return allYears;
+    var seen = {};
+    filterIds.forEach(function(id) { seen[id.split('-')[0]] = true; });
+    return allYears.filter(function(y) { return seen[y]; });
+  }
+  function loadYear(sel) {
+    currentYear = sel;
     if (!mapReady) return;
-    if (yearData[year]) { applyData(); return; }
-    setMapStatus('Loading ' + year + ' crashes\u2026');
-    fetch(DATA_BASE + '/' + year + '/crashes.fgb').then(function(r) {
+    var need = neededYears();
+    var missing = need.filter(function(y) { return !yearData[y]; });
+    if (!missing.length) { applyData(); return; }
+    var label = sel === 'all' ? 'crashes from ' + need.length + ' year' + (need.length === 1 ? '' : 's') : sel + ' crashes';
+    setMapStatus('Loading ' + label + '\u2026');
+    Promise.all(missing.map(fetchYear)).then(function() {
+      if (currentYear === sel && neededYears().every(function(y) { return yearData[y]; })) applyData();
+    }).catch(function(err) { setMapStatus('Could not load ' + label + ': ' + err.message); });
+  }
+  function fetchYear(year) {
+    if (yearFetch[year]) return yearFetch[year];
+    return yearFetch[year] = fetch(DATA_BASE + '/' + year + '/crashes.fgb').then(function(r) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.arrayBuffer();
     }).then(function(buf) {
@@ -1734,38 +1754,35 @@
       throw new Error('unexpected FlatGeobuf content');
     }).then(function(fc) {
       yearData[year] = fc;
-      if (currentYear === year) applyData();
-    }).catch(function(err) { setMapStatus('Could not load ' + year + ': ' + err.message); });
+    });
+    yearFetch[year].catch(function() { delete yearFetch[year]; }); // let a failed year be retried
+    return yearFetch[year];
   }
   function applyData() {
-    var fc = yearData[currentYear];
-    var feats = fc.features, on = 0;
+    var all = currentYear === 'all', feats = [], on = 0;
+    neededYears().forEach(function(y) { feats = feats.concat(yearData[y].features); });
+    var total = feats.length;
     if (filterIds) feats = feats.filter(function(f) { return filterIds.has(String(f.properties.crash_id)); });
     for (var i = 0; i < feats.length; i++) { var v = feats[i].properties.evStreetlightsOn; if (v === true || v === 'true') on++; }
     map.getSource('crashes').setData({ type: 'FeatureCollection', features: feats });
-    var total = fc.features.length;
-    countEl.textContent = (filterIds ? feats.length.toLocaleString() + ' of ' + total.toLocaleString() + ' crashes match (' : total.toLocaleString() + ' crashes in ' + currentYear + ' (') + on.toLocaleString() + ' under street lighting)';
+    var where = all ? 'all years' : currentYear;
+    countEl.textContent = (filterIds ? (all ? feats.length.toLocaleString() + ' crashes match in all years (' : feats.length.toLocaleString() + ' of ' + total.toLocaleString() + ' crashes in ' + where + ' match (') : total.toLocaleString() + ' crashes in ' + where + ' (') + on.toLocaleString() + ' under street lighting)';
     setMapStatus('');
   }
   function setFilter(ids) {
-    if (!ids || !ids.length) { filterIds = null; if (mapReady && yearData[currentYear]) applyData(); return; }
+    // the assistant's matches can span years: show them all, loading only the years they fall in
     filterIds = new Set(ids.map(String));
-    // if the selected year has none of the ids, jump to the year with the most
-    var byYear = {};
-    ids.forEach(function(id) { var y = String(id).split('-')[0]; byYear[y] = (byYear[y] || 0) + 1; });
-    if (!byYear[currentYear]) {
-      var best = Object.keys(byYear).sort(function(a, b) { return byYear[b] - byYear[a]; })[0];
-      if (best && Array.prototype.some.call(yearSel.options, function(o) { return o.value === best; })) { yearSel.value = best; loadYear(best); return; }
-    }
-    if (mapReady && yearData[currentYear]) applyData();
+    yearSel.value = 'all';
+    loadYear('all');
   }
-  resetBtn.addEventListener('click', function() { filterIds = null; if (mapReady && yearData[currentYear]) applyData(); if (map) map.flyTo({ center: [-96.5, 38.5], zoom: 3.6 }); });
+  resetBtn.addEventListener('click', function() { filterIds = null; yearSel.value = newestYear; loadYear(newestYear); if (map) map.flyTo({ center: [-96.5, 38.5], zoom: 3.6 }); });
   yearSel.addEventListener('change', function() { loadYear(yearSel.value); });
 
   fetch(DATA_BASE + '/years.json', { cache: 'no-store' }).then(function(r) { return r.json(); }).then(function(j) {
     var years = (j.phasable_years || []).map(function(m) { return m.year; }).sort(function(a, b) { return b - a; });
-    yearSel.innerHTML = years.map(function(y) { return '<option value="' + y + '">' + y + '</option>'; }).join('');
-    currentYear = String(j.newest || years[0]);
+    allYears = years.map(String);
+    yearSel.innerHTML = '<option value="all">All years</option>' + years.map(function(y) { return '<option value="' + y + '">' + y + '</option>'; }).join('');
+    currentYear = newestYear = String(j.newest || years[0]);
     yearSel.value = currentYear;
     if (mapReady) loadYear(currentYear);
   }).catch(function() { setMapStatus('Year list unavailable.'); });
