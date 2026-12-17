@@ -1780,15 +1780,34 @@
     }
   }
   var zoomToMatches = false;
-  // the matches on the map as a GeoJSON file, for use in other mapping tools
+  // the matches on the map as a GeoJSON file, for use in other mapping tools: the points come from
+  // the map, every accident field for them from the Lambda (which enforces the same limit)
+  var MAX_EXPORT = 8000;
   var shownFeats = [], downloadBtn = document.getElementById('sl-download');
   downloadBtn.addEventListener('click', function() {
-    var blob = new Blob([JSON.stringify({ type: 'FeatureCollection', features: shownFeats })], { type: 'application/geo+json' });
-    var a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'fars-crashes-' + shownFeats.length + '.geojson';
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(function() { URL.revokeObjectURL(a.href); }, 1000);
+    var feats = shownFeats;
+    if (feats.length > MAX_EXPORT) { addMsg('error', 'Download is limited to ' + MAX_EXPORT.toLocaleString() + ' crashes at a time and the map is showing ' + feats.length.toLocaleString() + '. Narrow your question and try again.'); return; }
+    var label = downloadBtn.textContent;
+    downloadBtn.disabled = true; downloadBtn.textContent = 'Preparing…';
+    fetch(CHAT_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ export_ids: feats.map(function(f) { return String(f.properties.crash_id); }) }) })
+      .then(function(r) { return r.json().catch(function() { return {}; }).then(function(j) { if (!r.ok) throw new Error(j.error || ('Request failed (' + r.status + ')')); return j; }); })
+      .then(function(j) {
+        var geom = {}, idCol = j.columns.indexOf('crash_id');
+        feats.forEach(function(f) { geom[f.properties.crash_id] = f.geometry; });
+        var out = j.rows.map(function(row) {
+          var p = {};
+          j.columns.forEach(function(c, i) { p[c] = row[i]; });
+          return { type: 'Feature', geometry: geom[row[idCol]] || null, properties: p };
+        });
+        var blob = new Blob([JSON.stringify({ type: 'FeatureCollection', features: out })], { type: 'application/geo+json' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'fars-crashes-' + out.length + '.geojson';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function() { URL.revokeObjectURL(a.href); }, 1000);
+      })
+      .catch(function(err) { addMsg('error', 'Download failed: ' + (err.message || 'something went wrong') + '.'); })
+      .then(function() { downloadBtn.disabled = false; downloadBtn.textContent = label; });
   });
   function setFilter(ids) {
     // the assistant's matches can span years: show them all, loading only the years they fall in
@@ -1830,7 +1849,7 @@
         typing.remove();
         history.push({ role: 'assistant', content: j.reply || '' });
         var note = '';
-        if (j.crash_ids && j.crash_ids.length) { setFilter(j.crash_ids); note = '<span class="sl-mapnote">Map filtered to ' + j.crash_ids.length.toLocaleString() + ' matching crash' + (j.crash_ids.length === 1 ? '' : 'es') + '. Use Download results to save them as a GIS file, or Reset map to clear.</span>'; }
+        if (j.crash_ids && j.crash_ids.length) { setFilter(j.crash_ids); note = '<span class="sl-mapnote">Map filtered to ' + j.crash_ids.length.toLocaleString() + ' matching crash' + (j.crash_ids.length === 1 ? '' : 'es') + '. ' + (j.crash_ids.length > MAX_EXPORT ? 'Narrow to ' + MAX_EXPORT.toLocaleString() + ' or fewer to download them' : 'Use Download results to save them as a GIS file') + ', or Reset map to clear.</span>'; }
         addMsg('assistant', j.reply || '(no answer)', note);
       })
       .catch(function(err) { typing.remove(); history.pop(); addMsg('error', err.message || 'Something went wrong.'); })
