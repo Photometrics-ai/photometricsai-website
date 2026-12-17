@@ -388,7 +388,8 @@
             <label>Year <select id="sl-year"></select></label>
             <span class="sl-legend"><span><span class="sl-dot sl-dot-on"></span>Street lighting providing visibility</span><span><span class="sl-dot sl-dot-off"></span>Sun providing visibility</span></span>
             <span class="sl-count" id="sl-count"></span>
-            <button type="button" class="btn btn-secondary" id="sl-reset" style="font-size: 0.78rem; padding: 0.35rem 0.7rem; color: var(--text-body); border-color: var(--border-dark);">Reset map</button>
+            <button type="button" class="btn btn-secondary" id="sl-download" style="display: none; font-size: 0.78rem; padding: 0.35rem 0.7rem; color: var(--text-body); border-color: var(--border-dark);">Download results</button>
+            <button type="button" class="btn btn-secondary" id="sl-reset"style="font-size: 0.78rem; padding: 0.35rem 0.7rem; color: var(--text-body); border-color: var(--border-dark);">Reset map</button>
           </div>
 
           <div class="sl-layout">
@@ -1768,6 +1769,8 @@
     var where = all ? 'all years' : currentYear;
     countEl.textContent = (filterIds ? (all ? feats.length.toLocaleString() + ' crashes match in all years (' : feats.length.toLocaleString() + ' of ' + total.toLocaleString() + ' crashes in ' + where + ' match (') : total.toLocaleString() + ' crashes in ' + where + ' (') + on.toLocaleString() + ' under street lighting)';
     setMapStatus('');
+    shownFeats = feats;
+    downloadBtn.style.display = filterIds && feats.length ? '' : 'none';
     // zoom to the assistant's matches once, when they first arrive
     if (zoomToMatches && filterIds && feats.length) {
       zoomToMatches = false;
@@ -1777,6 +1780,16 @@
     }
   }
   var zoomToMatches = false;
+  // the matches on the map as a GeoJSON file, for use in other mapping tools
+  var shownFeats = [], downloadBtn = document.getElementById('sl-download');
+  downloadBtn.addEventListener('click', function() {
+    var blob = new Blob([JSON.stringify({ type: 'FeatureCollection', features: shownFeats })], { type: 'application/geo+json' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'fars-crashes-' + shownFeats.length + '.geojson';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function() { URL.revokeObjectURL(a.href); }, 1000);
+  });
   function setFilter(ids) {
     // the assistant's matches can span years: show them all, loading only the years they fall in
     filterIds = new Set(ids.map(String));
@@ -1816,7 +1829,7 @@
         typing.remove();
         history.push({ role: 'assistant', content: j.reply || '' });
         var note = '';
-        if (j.crash_ids && j.crash_ids.length) { setFilter(j.crash_ids); note = '<span class="sl-mapnote">Map filtered to ' + j.crash_ids.length.toLocaleString() + ' matching crash' + (j.crash_ids.length === 1 ? '' : 'es') + '. Use Reset map to clear.</span>'; }
+        if (j.crash_ids && j.crash_ids.length) { setFilter(j.crash_ids); note = '<span class="sl-mapnote">Map filtered to ' + j.crash_ids.length.toLocaleString() + ' matching crash' + (j.crash_ids.length === 1 ? '' : 'es') + '. Use Download results to save them as a GIS file, or Reset map to clear.</span>'; }
         addMsg('assistant', j.reply || '(no answer)', note);
       })
       .catch(function(err) { typing.remove(); history.pop(); addMsg('error', err.message || 'Something went wrong.'); })
