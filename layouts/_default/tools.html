@@ -1768,10 +1768,19 @@
     var where = all ? 'all years' : currentYear;
     countEl.textContent = (filterIds ? (all ? feats.length.toLocaleString() + ' crashes match in all years (' : feats.length.toLocaleString() + ' of ' + total.toLocaleString() + ' crashes in ' + where + ' match (') : total.toLocaleString() + ' crashes in ' + where + ' (') + on.toLocaleString() + ' under street lighting)';
     setMapStatus('');
+    // zoom to the assistant's matches once, when they first arrive
+    if (zoomToMatches && filterIds && feats.length) {
+      zoomToMatches = false;
+      var w = 180, s = 90, e = -180, n = -90;
+      feats.forEach(function(f) { var c = f.geometry && f.geometry.coordinates; if (!c) return; if (c[0] < w) w = c[0]; if (c[0] > e) e = c[0]; if (c[1] < s) s = c[1]; if (c[1] > n) n = c[1]; });
+      if (w <= e && s <= n) map.fitBounds([[w, s], [e, n]], { padding: 60, maxZoom: 13 });
+    }
   }
+  var zoomToMatches = false;
   function setFilter(ids) {
     // the assistant's matches can span years: show them all, loading only the years they fall in
     filterIds = new Set(ids.map(String));
+    zoomToMatches = true;
     yearSel.value = 'all';
     loadYear('all');
   }
