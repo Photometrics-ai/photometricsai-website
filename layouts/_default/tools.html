@@ -1820,6 +1820,7 @@
     if (!text || busy) return;
     busy = true; sendBtn.disabled = true; inputEl.value = '';
     addMsg('user', text);
+    document.getElementById('sl-examples').style.display = 'none'; // examples are only for starting a conversation
     history.push({ role: 'user', content: text });
     var typing = document.createElement('div'); typing.className = 'sl-typing'; typing.innerHTML = '<span class="tools-spinner"></span>Working (data queries can take up to a minute)\u2026';
     messagesEl.appendChild(typing); messagesEl.scrollTop = messagesEl.scrollHeight;
